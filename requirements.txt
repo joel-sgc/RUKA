@@ -1,4 +1,3 @@
-open3d 
 POT 
 dtw
 dynamixel_sdk 
@@ -23,5 +22,5 @@ h5py
 flask
 shapely
 opencv-contrib-python
-record3d
+# record3d
 osfclient

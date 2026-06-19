@@ -44,7 +44,7 @@ class Hand:
         self.curr_lim = 400
         self.temp_lim = 60
         self.goal_velocity = 400
-        self.operating_mode = 5  # 5: current-based position control
+        self.operating_mode = 3  # 5: current-based position control
 
         repo_root = get_repo_root()
         if hand_type == "right":

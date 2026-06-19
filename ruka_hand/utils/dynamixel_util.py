@@ -53,7 +53,7 @@ class DynamixelClient:
     def __init__(
         self,
         motor_ids: Sequence[int],
-        port: str = "/dev/ttyUSB0",
+        port: str = "/dev/ttyUSB1",
         lazy_connect: bool = False,
     ):
         """Initializes a new client.
