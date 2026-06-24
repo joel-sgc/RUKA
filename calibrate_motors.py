@@ -52,12 +52,6 @@ class HandCalibrator:
     def find_bound(self, motor_id):
         # Add cases for specific motors here
         t = 2
-        if motor_id in [4, 5]:
-            if motor_id == 4:
-                self.curr_lim = 250
-            else:
-                self.curr_lim = 200
-            t = 5
         if self.testing:
             print("------------ MOTOR ", motor_id, " ------------")
         if self.hand.hand_type == "right":

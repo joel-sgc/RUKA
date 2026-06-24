@@ -8,15 +8,16 @@ import time
 import cv2
 import numpy as np
 from numpy.typing import NDArray
-import rerun as rr
-import rerun.blueprint as rrb
 import tyro
 from webpolicy.client import Client
+from typing import Literal
 import zmq
 
 from latest_worker import LatestWorker
 from triangulate import lift_hand_pnp, project_points
 from ruka_hand.utils.zmq import ZMQSubscriber, ZMQPublisher
+from ruka_hand.control.hand import Hand
+from ruka_hand.utils.vectorops import linear_transform
 
 FLU2RDF = np.array(
     [
@@ -74,7 +75,6 @@ HAND_COLORS = np.array(
     dtype=np.uint8,
 )
 
-
 @dataclass
 class WilorConfig():
     extr: Path | None = None  # 4x4 camera-to-world transform in repo HT convention: camera FLU -> world
@@ -105,7 +105,45 @@ class WilorConfig():
             raise ValueError("Pass both onlineplanner_host and onlineplanner_port, or neither.")
 
 
-def load_world_from_camera_flu(path: Path) -> NDArray[np.float64]:
+# Pyroki publishes 21 actuated joints from the RUKA V2 URDF in this order:
+#   [ 0.. 3] index:  dip, pip, mcp, splay
+#   [ 4.. 6] middle: dip, pip, mcp
+#   [ 7..10] ring:   dip, pip, mcp, splay
+#   [11..14] pinky:  dip, pip, mcp, splay
+#   [15..17] thumb:  ip, mcp, cmc
+#   [18..20] wrist:  yaw, base_pitch, base_yaw
+#
+# RUKA V1 has 11 motors (array index = Dynamixel ID - 1).
+# Each tuple: (pyroki_joint_idx, urdf_lower_rad, urdf_upper_rad)
+# angle=lower → tensioned_pos (open), angle=upper → curled_bound (closed).
+_PYROKI_TO_MOTOR: list[tuple[int, float, float]] = [
+    (15,  0.0,   1.91986),  # motor[2]  ← thumb_ip   (distal)
+    (16, -0.77,  1.57),     # motor[1]  ← thumb_mcp
+    (17, -0.7,   1.7),      # motor[0]  ← thumb_cmc  (proximal)
+    ( 2,  0.0,   1.91986),  # motor[3]  ← index_mcp
+    ( 1,  0.0,   1.91986),  # motor[4]  ← index_pip
+    ( 6, -0.2,   1.91986),  # motor[5]  ← mid_mcp
+    ( 5,  0.0,   1.91986),  # motor[6]  ← mid_pip
+    ( 8,  0.0,   1.91986),  # motor[7]  ← ring_pip
+    ( 9,  0.0,   1.91986),  # motor[8]  ← ring_mcp
+    (12,  0.0,   1.91986),  # motor[9]  ← pinky_pip
+    (13,  0.0,   2.0944),   # motor[10] ← pinky_mcp
+]
+
+
+def joints_to_motor_pos(joints: NDArray[np.float32], hand: Hand) -> NDArray[np.float64]:
+    """Convert a 21-element pyroki joint array (radians) to an 11-element V1 motor-position array."""
+    motor_pos = hand.tensioned_pos.copy().astype(np.float64)
+    for motor_idx, (pyroki_idx, lower, upper) in enumerate(_PYROKI_TO_MOTOR):
+        motor_pos[motor_idx] = linear_transform(
+            curr_val=float(joints[pyroki_idx]),
+            source_bound=[lower, upper],
+            target_bound=[hand.tensioned_pos[motor_idx], hand.curled_bound[motor_idx]],
+        )
+    return np.clip(motor_pos, hand.min_lim, hand.max_lim)
+
+
+def load_world_from_camera_flu(path: Path | None) -> NDArray[np.float64]:
     if path is None:
         return np.eye(4)
     if path.suffix == ".npz":
@@ -177,15 +215,15 @@ def log_frame(
     world_from_cam_flu: NDArray[np.float64],
     smoother: HandSmoother,
 ) -> NDArray[np.float32]:
-    cam_root = f"{cfg.world_path}/cam/{cfg.camera_name}"
-    image_path = f"{cam_root}/image"
-    hand_root = f"{cfg.world_path}/hands"
+    # cam_root = f"{cfg.world_path}/cam/{cfg.camera_name}"
+    # image_path = f"{cam_root}/image"
+    # hand_root = f"{cfg.world_path}/hands"
 
     k = camera_intrinsics(cfg, frame)
     kp3d_world_hands = []
 
     for i, hand in enumerate(hands):
-        color = hand_color(i)
+        # color = hand_color(i)
         kp2d = np.asarray(hand["keypoints_2d"], dtype=np.float32)
         kp3d_rel = np.asarray(hand["keypoints_3d"], dtype=np.float64)
         try:
@@ -198,12 +236,12 @@ def log_frame(
             continue
         kp3d_cam = smoother.smooth(i, kp3d_cam)
         kp3d_world = opencv_camera_points_to_world(world_from_cam_flu, kp3d_cam)
-        reproj = project_points(kp3d_cam, k).astype(np.float32)
-        kp2d_path = f"{image_path}/hands/hand_{i}/kp2d"
-        reproj_path = f"{image_path}/hands/hand_{i}/reprojected"
-        kp2d_bones_path = f"{image_path}/hands/hand_{i}/bones"
-        kp3d_path = f"{hand_root}/hand_{i}/kp3d"
-        kp3d_bones_path = f"{hand_root}/hand_{i}/bones"
+        # reproj = project_points(kp3d_cam, k).astype(np.float32)
+        # kp2d_path = f"{image_path}/hands/hand_{i}/kp2d"
+        # reproj_path = f"{image_path}/hands/hand_{i}/reprojected"
+        # kp2d_bones_path = f"{image_path}/hands/hand_{i}/bones"
+        # kp3d_path = f"{hand_root}/hand_{i}/kp3d"
+        # kp3d_bones_path = f"{hand_root}/hand_{i}/bones"
 
         kp3d_world_hands.append(kp3d_world)
 
@@ -231,13 +269,15 @@ def main(cfg: WilorConfig) -> None:
         raise RuntimeError(f"Failed to read first frame from camera {cfg.cap}")
 
     client = Client(HOST, PORT)
-    worker = LatestWorker(lambda image: run_wilor(client, image), name="wilor-view-worker")
+    worker = LatestWorker(lambda image: run_wilor(client, image), name="wilor-view-worker") # type: ignore
     smoother = HandSmoother(cfg.ema_n)
-    start = time.monotonic()
+    # start = time.monotonic()
     step = 0
     last_result_seq = 0
     last_error_seq = 0
-    last_planner_error_seq = 0
+    # last_planner_error_seq = 0
+
+    hand = Hand("right")
 
     logging.info("Polling camera %s and sending latest frames to %s:%s", cfg.cap, HOST, PORT)
     try:
@@ -272,15 +312,19 @@ def main(cfg: WilorConfig) -> None:
                 continue
             step += 1
 
-            # Receive ZMQ signal from retargeting
+            # Receive ZMQ signal from retargeting and drive hand
             joints = subscriber.recv(flags=zmq.NOBLOCK)
             if joints is not None:
-                print(joints)
+                motor_pos = joints_to_motor_pos(joints, hand)
+                hand.set_pos(motor_pos)
     finally:
         worker.close()
         cap.release()
         cv2.destroyAllWindows()
+        hand.close()
 
 
 if __name__ == "__main__":
     main(tyro.cli(WilorConfig))
+
+

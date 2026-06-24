@@ -2,6 +2,8 @@ import os
 from copy import deepcopy as copy
 
 import numpy as np
+from enum import Enum
+
 
 from ruka_hand.utils.constants import (
     FINGER_NAMES_TO_MOTOR_IDS,
@@ -12,7 +14,6 @@ from ruka_hand.utils.constants import (
 from ruka_hand.utils.dynamixel_util import *
 from ruka_hand.utils.file_ops import get_repo_root
 
-
 # PID Gains
 MCP_D_GAIN = 1000
 MCP_I_GAIN = 120
@@ -22,6 +23,13 @@ DIP_PIP_D_GAIN = 960
 DIP_PIP_I_GAIN = 100
 DIP_PIP_P_GAIN = 500
 
+class OPERATING_MODE(Enum):
+    CURRENT = 1
+    VELOCITY = 2
+    POSITION = 3
+    EXTENDED_POSITION = 4
+    CURRENT_BASED_POSITION = 5
+    PWM = 6
 
 class Hand:
     """Robot Hand class.
@@ -41,10 +49,10 @@ class Hand:
 
         # Paramaters for initalization
         self.hand_type = hand_type
-        self.curr_lim = 400
+        self.curr_lim = 800
         self.temp_lim = 60
-        self.goal_velocity = 400
-        self.operating_mode = 3  # 5: current-based position control
+        self.goal_velocity = 500
+        self.operating_mode = OPERATING_MODE.EXTENDED_POSITION
 
         repo_root = get_repo_root()
         if hand_type == "right":
@@ -86,6 +94,15 @@ class Hand:
             ADDR_OPERATING_MODE,
             LEN_OPERATING_MODE,
         )  # Set all motors to current-based position control mode
+
+        # For some reason, motor 11 prefers Current based position management
+        self.dxl_client.sync_write(
+            [11],
+            np.ones(len(motors)) * self.operating_mode,
+            OPERATING_MODE.CURRENT_BASED_POSITION,
+            LEN_OPERATING_MODE,
+        )  # Set all motors to current-based position control mode
+
         self.dxl_client.sync_write(
             motors,
             np.ones(len(motors)) * self.temp_lim,

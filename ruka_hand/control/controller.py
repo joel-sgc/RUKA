@@ -256,6 +256,9 @@ class HandController:
         des_pos,
         traj_len=50,
     ):
+        for i in range(des_pos):
+            des_pos %= 4096
+
         if traj_len == 1:
             self.hand.set_pos(des_pos)
             self.hand_pos = des_pos
@@ -272,6 +275,7 @@ class HandController:
 
             self.hand.set_pos(hand_pos)
             self.hand_pos = hand_pos
+
 
             if self.record:
                 self._update_ruka_data(commanded_position=hand_pos)
