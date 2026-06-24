@@ -23,7 +23,7 @@ DIP_PIP_D_GAIN = 960
 DIP_PIP_I_GAIN = 100
 DIP_PIP_P_GAIN = 500
 
-class OPERATING_MODE(Enum):
+class OPERATING_MODE(int, Enum):
     CURRENT = 1
     VELOCITY = 2
     POSITION = 3
@@ -52,7 +52,7 @@ class Hand:
         self.curr_lim = 800
         self.temp_lim = 60
         self.goal_velocity = 500
-        self.operating_mode = OPERATING_MODE.EXTENDED_POSITION
+        self.operating_mode = 4
 
         repo_root = get_repo_root()
         if hand_type == "right":
@@ -99,7 +99,7 @@ class Hand:
         self.dxl_client.sync_write(
             [11],
             np.ones(len(motors)) * self.operating_mode,
-            OPERATING_MODE.CURRENT_BASED_POSITION,
+            5,
             LEN_OPERATING_MODE,
         )  # Set all motors to current-based position control mode
 
