@@ -101,7 +101,7 @@ class Hand:
             np.ones(len(motors)) * self.operating_mode,
             5,
             LEN_OPERATING_MODE,
-        )  # Set all motors to current-based position control mode
+        )
 
         self.dxl_client.sync_write(
             motors,
@@ -116,8 +116,8 @@ class Hand:
             LEN_CURRENT_LIMIT,
         )  # Set Current limit
         self.dxl_client.sync_write(
-            FINGER_NAMES_TO_MOTOR_IDS["Thumb"],
-            np.ones(len(motors)) * 400,
+            [0,1,2,3], # FINGER_NAMES_TO_MOTOR_IDS["Thumb"],
+            np.ones(len(motors)) * 200,
             ADDR_CURRENT_LIMIT,
             LEN_CURRENT_LIMIT,
         )  # Set thumb specific current limit
