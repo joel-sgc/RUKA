@@ -1,0 +1,222 @@
+RUKA — Changes made by CarlosA019 to this repository
+=======================================================
+Generated 2026-07-01 (revised). Sources: local git history, GitHub (gh api).
+
+FORK CHAIN / CORRECTION FROM FIRST PASS
+----------------------------------------
+This repo's history is byte-for-byte identical to CarlosA019/RUKA up through
+commit 03db1df ("Add hand reset and fist utilities") — same commit SHAs, same
+authors. CarlosA019/RUKA is itself a fork of ruka-hand/RUKA (the official
+upstream). So the real chain is:
+
+    ruka-hand/RUKA  -->  CarlosA019/RUKA  -->  joel-sgc/RUKA (this repo)
+
+mhyatt000 has NO commits anywhere in this chain. CarlosA019/RUKA's
+contributors are only: irmakguzey, CarlosA019, SridharPandian, anyazorin,
+billy-yibo-yan (the original upstream authors plus Carlos). mhyatt000's work
+lives entirely in separate, unrelated personal forks (a RUKA-v2 codebase and
+a Pyroki fork) that never touched this RUKA repository — see the note at the
+bottom if you want that context, but it is NOT part of "changes to this repo."
+
+All 5 of Carlos's commits are already merged into this repo (they ARE this
+repo's current state, on top of upstream). Below is what each one actually
+changed, in enough detail to redo by hand on a clean ruka-hand/RUKA checkout.
+
+
+COMMIT-BY-COMMIT
+------------------
+
+1) c530133 — "tmp"
+   Adds an empty `main.py`. No functional content. Skip.
+
+2) 27dc65d — "init use uv"
+   Switches the project from a bare `setup.py` to `uv`-managed packaging:
+     - removed `setup.py`
+     - added `pyproject.toml` (project metadata + deps)
+     - added `.python-version`
+     - added `uv.lock` (~5900 lines, full resolved dependency lockfile)
+   To replicate: `rm setup.py`, run `uv init --no-readme` (or hand-write a
+   pyproject.toml with the same dependencies setup.py listed), then
+   `uv lock` to generate uv.lock.
+
+3) 4cfdbd1 — "updated setup again"
+   Follow-up packaging fixup:
+     - extends `pyproject.toml` (more deps/metadata, +26 lines)
+     - adds empty `ruka_hand/__init__.py` (makes `ruka_hand` an importable
+       package root for uv/pip, rather than relying on it being on PYTHONPATH)
+     - `uv lock` re-run to pick up the new pyproject.toml
+   To replicate: `touch ruka_hand/__init__.py`, adjust `pyproject.toml`
+   packaging config so `ruka_hand` is discovered as a package, `uv lock`.
+
+4) 09342f4 — "Fix motor zeroing and save right hand limits"
+   Real bugfixes, all in the Dynamixel control stack:
+
+   a. calibrate_motors.py
+      `save_dir` changed from `{repo_root}/curl_limits` to
+      `{repo_root}/motor_limits` — folder rename so curl AND tension limits
+      land in one consistently-named directory (previously curl limits and
+      tension limits were saved to differently-named/implied locations).
+
+   b. ruka_hand/control/hand.py
+      - `self.curr_lim` (Dynamixel current limit) lowered from 700 to 400.
+      - thumb-specific current limit (sync_write to `FINGER_NAMES_TO_MOTOR_IDS
+        ["Thumb"]`) also lowered from 700 to 400.
+      - left-hand fallback `curled_bound` (used only when no saved
+        `left_curl_limits.npy` exists) changed from
+        `4000 - np.ones(11) * MOTOR_RANGES_LEFT` to
+        `2000 - np.ones(11) * MOTOR_RANGES_LEFT`.
+      Reasoning: 700 was too high a current limit for safe/comfortable
+      curling — this is a safety/torque-limiting tune, not a bugfix per se.
+
+   c. ruka_hand/utils/dynamixel_util.py — this is the actual bug being fixed:
+      - `unsigned_to_signed(value, size)`: now returns `None` immediately if
+        `value is None` (previously it would crash trying bitwise-AND a
+        NoneType when a read failed).
+      - `sync_write(...)`: position values were being packed with
+        `value.to_bytes(size, byteorder="little")`, which raises
+        `OverflowError` for negative values. Fixed to
+        `value.to_bytes(size, byteorder="little", signed=value < 0)`.
+      - `read_pos()` and `read_vel()`: previously returned raw unsigned
+        register values straight from `sync_read`. Now each value is passed
+        through `unsigned_to_signed(...)` before returning — Dynamixel
+        position/velocity registers are signed quantities (motors can report
+        positions/velocities relative to a homing offset that goes negative),
+        so treating them as unsigned silently produced wildly wrong values
+        near the sign boundary. `read_cur()` already did this conversion;
+        `read_pos`/`read_vel` did not — that inconsistency was "the fuckup
+        with hand limits" referenced in your own commit 0f9f416.
+
+   d. scripts/zero_motor_positions.py — NEW FILE (150 lines)
+      A homing-offset calibration CLI. Given a target reported position
+      (default 0) for a set of motor IDs, it:
+        - reads each motor's current present position and existing
+          `ADDR_HOMING_OFFSET`,
+        - computes `new_homing_offset = current_offset - (current_position -
+          target)` (since `reported_position = raw_position +
+          homing_offset`),
+        - prints a dry-run plan (id | present | homing_offset | adjustment |
+          new_homing_offset),
+        - refuses to write if any adjustment exceeds `--max-adjust` (default
+          10000 ticks) — a guard against writing a wild offset from a
+          garbage read,
+        - only writes when `--apply` is passed (torque disabled first, then
+          `sync_write` to `ADDR_HOMING_OFFSET`, then re-reads to confirm).
+      Purpose: gives a repeatable, scriptable way to re-zero a hand's motors
+      to a known reference pose instead of doing it by hand per motor.
+
+5) 03db1df — "Add hand reset and fist utilities"
+   a. calibrate_motors.py — adds a manual curl-calibration path:
+      - `HandCalibrator.interactive_refine_curled(curled_init, step=10)`:
+        steps through each motor one at a time, moves it to a candidate
+        curled position, and lets you nudge it ±`step` with arrow keys
+        (`get_key()`; Up/Right = +step, Down/Left = -step) before confirming
+        with Enter (or bailing early with `q` to keep the current value).
+        Clamps each candidate to `[10, 4090]`.
+      - `save_curled_limits(manual=False, step=10)`: when `manual=True`,
+        loads existing `curled_path` limits (or falls back to current motor
+        positions) as the starting point and runs the interactive refine
+        loop above, instead of the fully-automatic `find_curled()`.
+      - `save_tensioned_limits(step=10)`: `step` is now a parameter instead
+        of hardcoded, threaded through to `interactive_refine_tensioned`.
+      - CLI: new `--mode manual-curl` choice and a `--step` flag (default
+        10) exposed on `calibrate_motors.py`.
+      - `HandCalibrator.hand.close()` is now called in a `finally` block
+        around calibration, so the Dynamixel client is always released even
+        if calibration raises partway through.
+      Purpose: automatic curl-limit detection (`find_curled`) doesn't always
+      pick a safe/accurate curled pose per motor; this adds a supervised,
+      motor-by-motor manual override path.
+
+   b. ruka_hand/control/hand.py
+      `set_torque_enabled(True, -1, 0.05)` -> `set_torque_enabled(True, 3,
+      0.05)` — retry count changed from "retry forever" (-1) to a bounded 3
+      retries when enabling torque at hand init.
+
+   c. ruka_hand/utils/dynamixel_util.py
+      - `set_torque_enabled(...)`: iterates `list(remaining_ids)` instead of
+        `remaining_ids` directly, so IDs can be safely removed from
+        `remaining_ids` mid-loop without skipping entries (a classic
+        mutate-while-iterating bug).
+      - When retries are exhausted (`retries == 0`), it now `raise
+        OSError(...)` naming the IDs that never confirmed torque-enabled,
+        instead of silently `break`-ing out and continuing as if nothing was
+        wrong. Combined with (b)'s bounded retry count, hand init now fails
+        loudly if a motor doesn't respond, instead of silently proceeding
+        with torque not actually enabled on some motors.
+
+   d. scripts/make_fist.py — NEW FILE (53 lines)
+      CLI that drives the hand straight to `hand.curled_bound` (its fist /
+      fully-curled pose) via `move_to_pos`, with `--traj-len` (default 80)
+      and `--sleep-time` (default 0.015s) controlling motion smoothness, and
+      an optional `--hold` flag to keep torque enabled and hold the fist
+      until Ctrl-C (otherwise it curls, waits 0.5s, and exits — hand.close()
+      always runs via `finally`).
+
+   e. scripts/diagnose_dynamixels.py — NEW FILE (68 lines)
+      A read-only diagnostic: opens the serial port at a given baud and
+      `ping()`s a range/list of Dynamixel IDs (default `0-20`) WITHOUT
+      enabling torque or moving anything, printing which IDs responded
+      (with model number) and which didn't. Useful for verifying wiring/ID
+      assignment before running calibration or teleop.
+
+   f. scripts/reset_motors.py — rewritten
+      - default `--hand_type` changed from `left` to `right`.
+      - previously ran an unbounded `while True:` loop repeatedly commanding
+        `hand.tensioned_pos`, swallowing any exception with a bare
+        `except: break` and never explicitly closing the hand except after
+        the loop exited via that break.
+      - now does a single reset (read current pos, print it, one
+        `move_to_pos` call to `tensioned_pos`, `time.sleep(0.5)`) wrapped in
+        `try/finally: hand.close()` — deterministic single-shot reset with
+        guaranteed cleanup, instead of a loop that only ever stopped via an
+        unrelated exception.
+
+
+HOW TO REPLICATE FROM A CLEAN ruka-hand/RUKA CHECKOUT
+--------------------------------------------------------
+1. `git clone https://github.com/ruka-hand/RUKA && cd RUKA`
+2. Packaging (commits 27dc65d, 4cfdbd1):
+     - remove setup.py, add pyproject.toml + ruka_hand/__init__.py, run
+       `uv lock`.
+3. Dynamixel signed-value + safety fixes (commit 09342f4):
+     - in `ruka_hand/utils/dynamixel_util.py`: guard `unsigned_to_signed`
+       against `None`; pass `signed=value < 0` in `sync_write`'s
+       `.to_bytes(...)`; route `read_pos()`/`read_vel()` through
+       `unsigned_to_signed` like `read_cur()` already does.
+     - in `ruka_hand/control/hand.py`: drop `curr_lim` 700 -> 400 (and the
+       thumb sync_write current limit), drop the left-hand fallback
+       `curled_bound` constant 4000 -> 2000.
+     - rename `curl_limits/` save dir to `motor_limits/` in
+       `calibrate_motors.py`.
+     - add `scripts/zero_motor_positions.py` (homing-offset CLI, see above
+       for the exact offset math and safety guard).
+4. Hand-reset / fist / diagnostics + init hardening (commit 03db1df):
+     - add `scripts/make_fist.py` and `scripts/diagnose_dynamixels.py` as
+       described above.
+     - rewrite `scripts/reset_motors.py` to a single deterministic
+       reset-and-close instead of a loop-until-exception.
+     - in `ruka_hand/utils/dynamixel_util.py`: iterate over
+       `list(remaining_ids)` in `set_torque_enabled`, and `raise OSError`
+       (naming the stuck IDs) instead of silently breaking when retries are
+       exhausted.
+     - in `ruka_hand/control/hand.py`: change the init-time
+       `set_torque_enabled` retry count from `-1` (infinite) to `3`.
+     - add `HandCalibrator.interactive_refine_curled` + `--mode manual-curl`
+       / `--step` to `calibrate_motors.py`, and wrap calibration in
+       `try/finally: hand.close()`.
+
+Apply in commit order (09342f4 before 03db1df) since 03db1df's diffs are
+against files 09342f4 already touched (e.g. dynamixel_util.py, hand.py).
+
+
+ASIDE — mhyatt000, for context only (not part of this repo's history)
+--------------------------------------------------------------------------
+mhyatt000 (Matthew Hyatt, Loyola University Chicago) has no commits in
+ruka-hand/RUKA, CarlosA019/RUKA, or this repo. His only RUKA-adjacent work is
+in two unrelated personal forks: mhyatt000/RUKA-v2 (a fork of
+ruka-hand-v2/RUKA-v2, a different hand hardware revision, with no additional
+commits pushed) and mhyatt000/pyroki (a fork of chungmin99/pyroki, upstream
+Pyroki, with added examples that retarget MANO hand keypoints onto a RUKA-v2
+URDF and a UFactory xArm). None of that touches this repository's codebase.
+If you specifically want a writeup of that Pyroki-retargeting work, ask for
+it separately — it's a different topic from "what did they change in RUKA."

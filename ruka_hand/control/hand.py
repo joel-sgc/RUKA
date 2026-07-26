@@ -22,6 +22,7 @@ MCP_P_GAIN = 450
 DIP_PIP_D_GAIN = 960
 DIP_PIP_I_GAIN = 100
 DIP_PIP_P_GAIN = 500
+NUM_MOTOR_SLOTS = 11
 
 class OPERATING_MODE(int, Enum):
     CURRENT = 1
@@ -45,6 +46,11 @@ class Hand:
         self.dxl_client = DynamixelClient(motors, self.port)
         self.dxl_client.connect()
 
+        # EEPROM registers (operating mode, current limit, ...) below are only
+        # writable with torque off; torque may still be latched on from a
+        # previous session, so force it off before touching them.
+        self.dxl_client.set_torque_enabled(False, 3, 0.05)
+
         self.fingers_dict = FINGER_NAMES_TO_MOTOR_IDS
 
         # Paramaters for initalization
@@ -53,6 +59,8 @@ class Hand:
         self.temp_lim = 60
         self.goal_velocity = 500
         self.operating_mode = 4
+
+        self.motor_idx = {m: i for i, m in enumerate(self.motors)}
 
         repo_root = get_repo_root()
         if hand_type == "right":
@@ -103,6 +111,14 @@ class Hand:
             LEN_OPERATING_MODE,
         )
 
+        # Set thumb motors to also use current based position to lower available torque
+        self.dxl_client.sync_write(
+            [1,2,3],
+            np.ones(len(motors)) * self.operating_mode,
+            5,
+            LEN_OPERATING_MODE,
+        )
+
         self.dxl_client.sync_write(
             motors,
             np.ones(len(motors)) * self.temp_lim,
@@ -116,8 +132,8 @@ class Hand:
             LEN_CURRENT_LIMIT,
         )  # Set Current limit
         self.dxl_client.sync_write(
-            [0,1,2,3], # FINGER_NAMES_TO_MOTOR_IDS["Thumb"],
-            np.ones(len(motors)) * 200,
+            [i + 1 for i in FINGER_NAMES_TO_MOTOR_IDS["Thumb"]],
+            np.ones(len(motors)) * 100,
             ADDR_CURRENT_LIMIT,
             LEN_CURRENT_LIMIT,
         )  # Set thumb specific current limit

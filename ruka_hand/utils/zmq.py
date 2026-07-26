@@ -1,5 +1,6 @@
 # Script for ZMQ utils
 import base64
+import logging
 import pickle
 import threading
 
@@ -8,17 +9,24 @@ import cv2
 import numpy as np
 import zmq
 
+logger = logging.getLogger(__name__)
+
+# How often (in messages) to emit a periodic pub/sub heartbeat log.
+_LOG_EVERY = 30
+
 
 # Pub/Sub classes for Keypoints
 class ZMQPublisher(object):
     def __init__(self, host, port):
         self._host, self._port = host, port
+        self._send_count = 0
         self._init_publisher()
 
     def _init_publisher(self):
         self.context = zmq.Context()
         self.socket = self.context.socket(zmq.PUB)
         self.socket.bind("tcp://{}:{}".format(self._host, self._port))
+        logger.info("[ZMQPublisher] bound tcp://%s:%s", self._host, self._port)
 
     def pub(self, data_array, topic_name):
         """
@@ -26,6 +34,12 @@ class ZMQPublisher(object):
         """
         buffer = pickle.dumps(data_array, protocol=-1)
         self.socket.send(bytes("{} ".format(topic_name), "utf-8") + buffer)
+        self._send_count += 1
+        if self._send_count == 1 or self._send_count % _LOG_EVERY == 0:
+            logger.info(
+                "[ZMQPublisher %s:%s] sent #%d on topic '%s' (%d bytes)",
+                self._host, self._port, self._send_count, topic_name, len(buffer),
+            )
 
     def stop(self):
         print("Closing the publisher socket in {}:{}.".format(self._host, self._port))
@@ -36,6 +50,8 @@ class ZMQPublisher(object):
 class ZMQSubscriber(threading.Thread):
     def __init__(self, host, port, topic):
         self._host, self._port, self._topic = host, port, topic
+        self._recv_count = 0
+        self._again_count = 0
         self._init_subscriber()
 
         # Topic chars to remove
@@ -47,20 +63,43 @@ class ZMQSubscriber(threading.Thread):
         self.socket.setsockopt(zmq.CONFLATE, 1)
         self.socket.connect("tcp://{}:{}".format(self._host, self._port))
         self.socket.setsockopt(zmq.SUBSCRIBE, bytes(self._topic, "utf-8"))
+        logger.info(
+            "[ZMQSubscriber] connected tcp://%s:%s, subscribed to topic '%s'",
+            self._host, self._port, self._topic,
+        )
+
+    def _log_recv(self, raw_data):
+        self._recv_count += 1
+        self._again_count = 0
+        if self._recv_count == 1 or self._recv_count % _LOG_EVERY == 0:
+            logger.info(
+                "[ZMQSubscriber %s:%s topic='%s'] received #%d (%d bytes)",
+                self._host, self._port, self._topic, self._recv_count, len(raw_data),
+            )
 
     def recv(self, flags=None):
         if flags is None:
             raw_data = self.socket.recv()
             raw_array = raw_data.lstrip(self.strip_value)
+            self._log_recv(raw_data)
             # print(raw_array)
             return pickle.loads(raw_array)
         else:  # For possible usage of no blocking zmq subscriber
             try:
                 raw_data = self.socket.recv(flags)
                 raw_array = raw_data.lstrip(self.strip_value)
+                self._log_recv(raw_data)
                 return pickle.loads(raw_array)
             except zmq.Again:
-                # print('zmq again error')
+                self._again_count += 1
+                if self._again_count == 1 or self._again_count % (_LOG_EVERY * 10) == 0:
+                    logger.warning(
+                        "[ZMQSubscriber %s:%s topic='%s'] no data available "
+                        "(%d consecutive empty polls, %d received so far) - "
+                        "check that a publisher is bound and reachable on this address",
+                        self._host, self._port, self._topic,
+                        self._again_count, self._recv_count,
+                    )
                 return None
 
     def stop(self):

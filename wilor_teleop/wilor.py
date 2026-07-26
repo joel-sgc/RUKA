@@ -32,11 +32,11 @@ RDF2FLU = np.linalg.inv(FLU2RDF)
 
 in2m = 0.0254
 
-HOST = "carina.cs.luc.edu"
+HOST = "0.0.0.0"
 PORT = 8084
 
-publisher = ZMQPublisher(host="localhost", port="5052")
-subscriber = ZMQSubscriber(host="localhost", port="5053", topic="ruka_r_joints")
+publisher = ZMQPublisher(host="0.0.0.0", port="5052")
+subscriber = ZMQSubscriber(host="0.0.0.0", port="5053", topic="ruka_r_joints")
 
 logging.basicConfig(level=logging.INFO)
 
@@ -120,14 +120,14 @@ _PYROKI_TO_MOTOR: list[tuple[int, float, float]] = [
     (15,  0.0,   1.91986),  # motor[2]  ← thumb_ip   (distal)
     (16, -0.77,  1.57),     # motor[1]  ← thumb_mcp
     (17, -0.7,   1.7),      # motor[0]  ← thumb_cmc  (proximal)
-    ( 2,  0.0,   1.91986),  # motor[3]  ← index_mcp
-    ( 1,  0.0,   1.91986),  # motor[4]  ← index_pip
-    ( 6, -0.2,   1.91986),  # motor[5]  ← mid_mcp
-    ( 5,  0.0,   1.91986),  # motor[6]  ← mid_pip
-    ( 8,  0.0,   1.91986),  # motor[7]  ← ring_pip
-    ( 9,  0.0,   1.91986),  # motor[8]  ← ring_mcp
-    (12,  0.0,   1.91986),  # motor[9]  ← pinky_pip
-    (13,  0.0,   2.0944),   # motor[10] ← pinky_mcp
+    ( 2,  0.0,   1.91986),  # motor[4]  ← index_pip
+    ( 1,  0.0,   1.91986),  # motor[3]  ← index_mcp
+    ( 6,  0.0,   1.91986),  # motor[6]  ← mid_pip
+    ( 5, -0.2,   1.91986),  # motor[5]  ← mid_mcp
+    ( 8,  0.0,   1.91986),  # motor[8]  ← ring_mcp
+    ( 9,  0.0,   1.91986),  # motor[7]  ← ring_pip
+    (12,  0.0,   2.0944),   # motor[10] ← pinky_mcp
+    (13,  0.0,   1.91986),  # motor[9]  ← pinky_pip
 ]
 
 
@@ -268,7 +268,9 @@ def main(cfg: WilorConfig) -> None:
     if not ret:
         raise RuntimeError(f"Failed to read first frame from camera {cfg.cap}")
 
+    logging.info("Connecting to WiLoR inference server at %s:%s ...", HOST, PORT)
     client = Client(HOST, PORT)
+    logging.info("Connected to WiLoR inference server.")
     worker = LatestWorker(lambda image: run_wilor(client, image), name="wilor-view-worker") # type: ignore
     smoother = HandSmoother(cfg.ema_n)
     # start = time.monotonic()
@@ -300,6 +302,8 @@ def main(cfg: WilorConfig) -> None:
                 # Publish ZMQ signal for retargeting
                 if len(kp3d) > 0:
                     publisher.pub(data_array=kp3d[0], topic_name="ruka_r_keypoints")
+                elif step % 30 == 0:
+                    logging.info("No hand detected this frame (step %d) - nothing published to ZMQ", step)
 
             if cfg.show:
                 cv2.imshow(f"WiLoR {cfg.cap}", display)
